@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -34,7 +35,7 @@ import org.json.JSONException;
 
 /** The window. It shows the same screens as the laptop app, from files inside the app. */
 public class MainActivity extends Activity {
-    private static final int PICK = 1;
+    private static final int PICK = 1, FOLDER = 3;
     private Core core;
     private WebView web;
     private ConnectivityManager net;
@@ -118,7 +119,15 @@ public class MainActivity extends Activity {
             } catch (ActivityNotFoundException ignored) { }
         });
     }
+    void pickFolder(Uri now) {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            if (now != null) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, now);
+            try { startActivityForResult(i, FOLDER); } catch (ActivityNotFoundException ignored) { }
+        });
+    }
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == FOLDER && result == RESULT_OK && data != null && data.getData() != null) core.chose(data.getData());
         if (request != PICK || result != RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         ClipData many = data.getClipData();

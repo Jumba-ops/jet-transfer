@@ -3,8 +3,8 @@ Run: python build.py test, start the virtual phone, then  ..\\app\\.venv\\Script
 import hashlib, os, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, "..", "..", "app")); import net
 ADB = os.path.join(os.environ["LOCALAPPDATA"], "Android", "Sdk", "platform-tools", "adb.exe"); D = "/data/local/tmp/jet"
-def adb(*a): return subprocess.run([ADB, *a], capture_output=True, text=True, encoding="utf-8").stdout
-def cli(args): return subprocess.Popen([ADB, "shell", f"CLASSPATH={D}/t.dex app_process /system/bin jet.transfer.Cli {args} 2>&1"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
+def adb(*a): return subprocess.run([ADB, "-s", "emulator-5554", *a], capture_output=True, text=True, encoding="utf-8").stdout
+def cli(args): return subprocess.Popen([ADB, "-s", "emulator-5554", "shell", f"CLASSPATH={D}/t.dex app_process /system/bin jet.transfer.Cli {args} 2>&1"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
 def until(f, s=40):
     e = time.monotonic() + s
     while time.monotonic() < e:

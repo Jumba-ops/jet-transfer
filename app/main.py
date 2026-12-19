@@ -2,6 +2,7 @@
 import ctypes
 import json
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -37,22 +38,27 @@ class Api:
         self._lock = threading.RLock()
         self._paths = []
         self._sender = self._finder = self._receiver = None
-        self._folder = os.path.join(downloads(), APP)
-        self._settings = {"name": net.clean_text(socket.gethostname()), "password_on": True}
+        self._default = os.path.join(downloads(), APP)
+        self._gone, self._problem = False, ""      # about the folder for received files
+        self._settings = {"name": net.clean_text(socket.gethostname()), "password_on": True, "folder": ""}      # no folder: the default one
         try:
             with open(SETTINGS, encoding="utf-8") as f:
                 saved = json.load(f)
             self._settings["name"] = net.clean_text(saved["name"]) or self._settings["name"]
             self._settings["password_on"] = saved["password_on"] is not False
+            self._settings["folder"] = str(saved.get("folder") or "")
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
     # --- settings (the password is never saved) ---
     def settings(self):
-        return {**self._settings, "folder": self._folder, "min_password": net.MIN_PASSWORD}
+        return {"name": self._settings["name"], "password_on": self._settings["password_on"], "min_password": net.MIN_PASSWORD}
 
     def save(self, name, password_on):
-        self._settings = {"name": net.clean_text(name) or self._settings["name"], "password_on": bool(password_on)}
+        self._settings.update(name=net.clean_text(name) or self._settings["name"], password_on=bool(password_on))
+        self._write_settings()
+
+    def _write_settings(self):
         try:
             os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
             with open(SETTINGS, "w", encoding="utf-8") as f:
@@ -103,8 +109,50 @@ class Api:
         if self._sender:
             self._sender.block(peer)
 
+    # --- where received files go ---
+    def _folder(self):
+        return self._settings["folder"] or self._default
+
+    def _check_folder(self):
+        """A folder you chose is never created again or replaced by another one: you are told instead."""
+        self._gone = bool(self._settings["folder"]) and not os.path.isdir(self._settings["folder"])
+        return not self._gone
+
+    def _ask_folder(self):
+        import webview
+        here = self._folder()
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=here if os.path.isdir(here) else "")
+        return chosen[0] if chosen else ""
+
+    def pick_folder(self):
+        chosen = self._ask_folder()
+        if not chosen:
+            return
+        test = os.path.join(chosen, f"{secrets.token_hex(6)}.part")
+        try:
+            with open(test, "xb"):
+                pass
+            os.remove(test)
+        except OSError:
+            self._problem = f"The app isn't allowed to save in {chosen}. Choose another folder."
+            return
+        self._use_folder(os.path.normpath(chosen))
+
+    def default_folder(self):
+        self._use_folder("")
+
+    def _use_folder(self, folder):
+        with self._lock:
+            self._settings["folder"] = folder
+            self._problem = ""
+            self._check_folder()
+            self._write_settings()
+            if self._receiver:
+                self._receiver.save_to(self._folder(), not folder)
+
     # --- receive ---
     def look(self):
+        self._check_folder()
         with self._lock:
             if not self._finder:
                 self._finder = net.Finder()
@@ -126,13 +174,15 @@ class Api:
     def _join(self, ip, port):
         if self._receiver:
             self._receiver.leave()
-        self._receiver = net.Receiver(self._settings["name"], ip, port, self._folder)
+        self._receiver = net.Receiver(self._settings["name"], ip, port, self._folder(), not self._settings["folder"])
 
     def password(self, text):
         if self._receiver:
             self._receiver.give_password(str(text))
 
     def answer(self, files, yes):
+        if yes and not self._check_folder():
+            return
         if self._receiver:
             for f in files:
                 self._receiver.answer(f, bool(yes))
@@ -148,8 +198,14 @@ class Api:
             self._receiver = None
 
     def open_folder(self):
-        os.makedirs(self._folder, exist_ok=True)
-        os.startfile(self._folder)
+        """Opens the folder of the newest file."""
+        r = self._receiver
+        done = [f["folder"] for f in r.snapshot()["files"] if "folder" in f] if r else []
+        folder = done[-1] if done else self._folder()
+        if os.path.isdir(folder):
+            os.startfile(folder)
+        else:
+            self._problem = f"{folder} is not there any more."
 
     # --- both ---
     def home(self):
@@ -169,6 +225,7 @@ class Api:
             "live": s.snapshot() if s else None,
             "found": f.snapshot() if f else [],
             "joined": r.snapshot() if r else None,
+            "folder": {"name": self._folder(), "chosen": bool(self._settings["folder"]), "gone": self._gone, "problem": self._problem},
         }
 
 

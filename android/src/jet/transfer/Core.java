@@ -11,10 +11,16 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.StatFs;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.StructStatVfs;
 import android.webkit.MimeTypeMap;
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,6 +44,10 @@ final class Core {
     private Net.Sender sender;
     private Net.Finder finder;
     private Net.Receiver receiver;
+    private boolean gone;             // the chosen folder isn't there any more
+    private String problem = "";      // something else about the folder
+    private Uri newest;               // chosen folder of the newest file, or null for Downloads
+    private static final int RIGHTS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     MainActivity screen;      // only for things that need a window, such as choosing files
 
     private Core(Context app) {
@@ -56,16 +66,19 @@ final class Core {
             case "go_live": return JSONObject.quote(goLive(a.isNull(0) ? null : a.getString(0)));
             case "allow": if (sender != null) sender.allow(a.getString(0)); break;
             case "block": if (sender != null) sender.block(a.getString(0)); break;
-            case "look": if (finder == null) finder = new Net.Finder(); break;
+            case "pick_folder": if (screen != null) screen.pickFolder(tree() == null ? null : top(tree())); break;
+            case "default_folder": useDownloads(); break;
+            case "look": checkFolder(); if (finder == null) finder = new Net.Finder(); break;
             case "join": if (finder != null) for (Net.Finder.Card c : finder.cards()) if (c.id.equals(a.getString(0))) join(c.ip, c.port); break;
             case "join_address": return JSONObject.quote(joinAddress(a.getString(0).trim()));
             case "password": if (receiver != null) receiver.givePassword(a.getString(0)); break;
             case "answer":
+                if (a.getBoolean(1) && !checkFolder()) break;
                 if (receiver != null) for (int i = 0; i < a.getJSONArray(0).length(); i++) receiver.answer(a.getJSONArray(0).getString(i), a.getBoolean(1));
                 break;
             case "cancel": if (receiver != null) receiver.cancel(a.getString(0)); break;
             case "leave": leave(); break;
-            case "open_folder": app.startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break;
+            case "open_folder": openFolder(); break;
             case "home": home(); break;
             case "state": return state().toString();
             default: throw new JSONException("unknown call");
@@ -80,7 +93,7 @@ final class Core {
     }
     private String myName() { return saved.getString("name", defaultName()); }
     private JSONObject settings() {
-        return Net.json("name", myName(), "password_on", saved.getBoolean("password_on", true), "folder", "Downloads/" + FOLDER, "min_password", Net.MIN_PASSWORD);
+        return Net.json("name", myName(), "password_on", saved.getBoolean("password_on", true), "min_password", Net.MIN_PASSWORD);
     }
     /** The password itself is never saved. */
     private void save(String name, boolean passwordOn) {
@@ -121,7 +134,7 @@ final class Core {
     private JSONObject state() {
         JSONArray f = new JSONArray();
         for (Net.Source s : chosen) f.put(Net.json("name", s.name(), "size", s.size()));
-        return Net.json("files", f, "live", sender == null ? null : sender.snapshot(), "found", finder == null ? new JSONArray() : finder.snapshot(), "joined", receiver == null ? null : receiver.snapshot());
+        return Net.json("files", f, "live", sender == null ? null : sender.snapshot(), "found", finder == null ? new JSONArray() : finder.snapshot(), "joined", receiver == null ? null : receiver.snapshot(), "folder", folder());
     }
     private void connected() {
         if (screen != null) screen.askForNotifications();
@@ -172,33 +185,146 @@ final class Core {
         };
     }
 
-    // ---------- Received files: Downloads/Jet Transfer ----------
-    private final Net.Store store = new Net.Store() {
-        public boolean hasRoom(long size) { return new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() > size + 50L * 1024 * 1024; }
-        public Net.Target create(String name) throws IOException {
-            ContentResolver r = app.getContentResolver();
-            int dot = name.lastIndexOf('.');
-            String type = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-            v.put(MediaStore.MediaColumns.MIME_TYPE, type == null ? "application/octet-stream" : type);
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER);
-            v.put(MediaStore.MediaColumns.IS_PENDING, 1);        // invisible to other apps until it is complete
-            Uri uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);     // Android picks a free name, nothing is replaced
-            if (uri == null) throw new IOException("no place");
-            OutputStream out;
-            try { out = r.openOutputStream(uri); if (out == null) throw new IOException("no place"); }
-            catch (IOException e) { r.delete(uri, null, null); throw e; }
-            return new Net.Target() {
-                public OutputStream out() { return out; }
-                public String finish() throws IOException {
-                    ContentValues done = new ContentValues();
-                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                    if (r.update(uri, done, null, null) != 1) throw new IOException("not saved");
-                    try (Cursor c = r.query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) { return c != null && c.moveToFirst() ? c.getString(0) : name; }
-                }
-                public void discard() { try { r.delete(uri, null, null); } catch (RuntimeException ignored) { } }
-            };
+    // ---------- Where received files go: Downloads/Jet Transfer, or a folder you chose ----------
+    private static final String DEFAULT = "Downloads/" + FOLDER;
+    private String folderName() { return tree() == null ? DEFAULT : saved.getString("folder_name", "Your folder"); }
+    private Uri tree() { String t = saved.getString("folder", ""); return t.isEmpty() ? null : Uri.parse(t); }
+    private static Uri top(Uri tree) { return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)); }
+    private JSONObject folder() { return Net.json("name", folderName(), "chosen", tree() != null, "gone", gone, "problem", problem); }
+
+    /** A folder you chose is never replaced by another one: you are told instead. */
+    private boolean checkFolder() {
+        Uri t = tree();
+        gone = t != null && !exists(top(t));
+        return !gone;
+    }
+    private boolean exists(Uri document) {
+        try (Cursor c = app.getContentResolver().query(document, new String[]{Document.COLUMN_DOCUMENT_ID}, null, null, null)) { return c != null && c.moveToFirst(); }
+        catch (RuntimeException e) { return false; }
+    }
+    private String nameOf(Uri document) {
+        try (Cursor c = app.getContentResolver().query(document, new String[]{Document.COLUMN_DISPLAY_NAME}, null, null, null)) { return c != null && c.moveToFirst() ? c.getString(0) : null; }
+        catch (RuntimeException e) { return null; }
+    }
+    /** "primary:Music/Jets" becomes "Music/Jets" and "12AB-34CD:Jets" becomes "SD card/Jets". */
+    private String readable(Uri tree) {
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        int dot = id.indexOf(':');
+        if ("com.android.externalstorage.documents".equals(tree.getAuthority()) && dot > 0) {
+            String path = id.substring(dot + 1), disk = id.substring(0, dot);
+            if (disk.equals("primary")) return path;
+            return (disk.equals("home") ? "Documents" : "SD card") + (path.isEmpty() ? "" : "/" + path);
         }
+        String n = nameOf(top(tree));
+        return n == null ? "Your folder" : n;
+    }
+    /** The folder chooser answered. Tries the folder out before using it. */
+    void chose(Uri tree) {
+        Net.go(() -> {
+            ContentResolver r = app.getContentResolver();
+            String name = readable(tree);
+            try {
+                r.takePersistableUriPermission(tree, RIGHTS);
+                Net.Target test = inTree(tree, name, "jet-transfer-test.txt", 0);
+                test.out().close();
+                test.discard();
+            } catch (IOException | RuntimeException e) {
+                synchronized (this) {
+                    problem = "The app can't save in " + name + ". Choose another folder.";
+                    if (!tree.equals(tree())) release(tree);
+                }
+                return;
+            }
+            synchronized (this) {
+                Uri old = tree();
+                saved.edit().putString("folder", tree.toString()).putString("folder_name", name).apply();
+                if (old != null && !old.equals(tree)) release(old);
+                problem = "";
+                gone = false;
+            }
+        });
+    }
+    private void release(Uri tree) { try { app.getContentResolver().releasePersistableUriPermission(tree, RIGHTS); } catch (RuntimeException ignored) { } }
+    private void useDownloads() {
+        Uri old = tree();
+        saved.edit().remove("folder").remove("folder_name").apply();
+        if (old != null) release(old);
+        problem = "";
+        gone = false;
+    }
+    private void openFolder() {
+        Intent open = newest == null ? new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+            : new Intent(Intent.ACTION_VIEW).setDataAndType(top(newest), Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { app.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); problem = ""; }
+        catch (RuntimeException e) { problem = "This phone can't open the folder from here. Open it in your file manager."; }
+    }
+
+    private final Net.Store store = (name, size) -> {
+        Uri tree;
+        String place;
+        synchronized (this) { tree = tree(); place = folderName(); }
+        return tree == null ? inDownloads(name, size) : inTree(tree, place, name, size);
     };
+    private static final long SPARE = 50L * 1024 * 1024;
+
+    /** A folder you chose. The file gets its real name only when it is complete; Android then picks a free name. */
+    private Net.Target inTree(Uri tree, String place, String name, long size) throws IOException {
+        ContentResolver r = app.getContentResolver();
+        Uri part;
+        OutputStream out;
+        try {
+            part = DocumentsContract.createDocument(r, top(tree), "application/octet-stream", Net.hex(Net.random(6)) + ".part");
+            if (part == null) throw new IOException("no place");
+        } catch (RuntimeException e) { throw new IOException(e); }
+        try {
+            ParcelFileDescriptor d = r.openFileDescriptor(part, "w");
+            if (d == null) throw new IOException("no place");
+            out = new ParcelFileDescriptor.AutoCloseOutputStream(d);
+            StructStatVfs disk = Os.fstatvfs(d.getFileDescriptor());
+            if (size > 0 && disk.f_bavail * disk.f_frsize < size + SPARE) { out.close(); throw new IOException("storage full"); }
+        } catch (IOException | RuntimeException | ErrnoException e) { delete(part); throw new IOException(e); }
+        return new Net.Target() {
+            public OutputStream out() { return out; }
+            public String place() { return place; }
+            public String finish() throws IOException {
+                try {
+                    Uri done = DocumentsContract.renameDocument(r, part, name);
+                    String as = done == null ? null : nameOf(done);
+                    synchronized (Core.this) { newest = tree; }
+                    return as == null ? name : as;
+                } catch (RuntimeException e) { throw new IOException(e); }
+            }
+            public void discard() { delete(part); }
+        };
+    }
+    private void delete(Uri document) { try { DocumentsContract.deleteDocument(app.getContentResolver(), document); } catch (IOException | RuntimeException ignored) { } }
+
+    private Net.Target inDownloads(String name, long size) throws IOException {
+        if (new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() < size + SPARE) throw new IOException("storage full");
+        ContentResolver r = app.getContentResolver();
+        int dot = name.lastIndexOf('.');
+        String type = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, type == null ? "application/octet-stream" : type);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER);
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);        // invisible to other apps until it is complete
+        Uri uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);     // Android picks a free name, nothing is replaced
+        if (uri == null) throw new IOException("no place");
+        OutputStream out;
+        try { out = r.openOutputStream(uri); if (out == null) throw new IOException("no place"); }
+        catch (IOException e) { r.delete(uri, null, null); throw e; }
+        return new Net.Target() {
+            public OutputStream out() { return out; }
+            public String place() { return DEFAULT; }
+            public String finish() throws IOException {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (r.update(uri, done, null, null) != 1) throw new IOException("not saved");
+                synchronized (Core.this) { newest = null; }
+                try (Cursor c = r.query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) { return c != null && c.moveToFirst() ? c.getString(0) : name; }
+            }
+            public void discard() { try { r.delete(uri, null, null); } catch (RuntimeException ignored) { } }
+        };
+    }
 }

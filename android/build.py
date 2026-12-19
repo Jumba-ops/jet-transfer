@@ -21,7 +21,7 @@ debug = "debug" in sys.argv; name = "Jet Transfer" + (" test" if debug else "")
 res, base, apk = os.path.join(OUT, "res.zip"), os.path.join(OUT, "base.apk"), os.path.join(OUT, name + ".apk"); gen = os.path.join(OUT, "gen"); auto = os.path.join(OUT, "auto-rules.txt")
 run(os.path.join(TOOLS, "aapt2.exe"), "compile", "--dir", os.path.join(HERE, "res"), "-o", res)
 run(os.path.join(TOOLS, "aapt2.exe"), "link", "-o", base, "-I", ANDROID, "--manifest", os.path.join(HERE, "AndroidManifest.xml"), "-A", os.path.join(HERE, "..", "app", "ui"), "--java", gen, "--proguard", auto,
-    "--min-sdk-version", "29", "--target-sdk-version", "35", "--version-code", "1", "--version-name", "1.0", *(["--debug-mode"] if debug else []), res)
+    "--min-sdk-version", "29", "--target-sdk-version", "35", "--version-code", "2", "--version-name", "1.1", *(["--debug-mode"] if debug else []), res)
 with open(os.path.join(HERE, "rules.txt"), encoding="utf-8") as a, open(auto, "a", encoding="utf-8") as b: b.write(a.read())
 dex = compile("app", SRC + [os.path.join(gen, "jet", "transfer", "R.java")], auto)
 import zipfile

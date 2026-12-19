@@ -581,9 +581,9 @@ class Finder:
 
 # ---------- Receiver ----------
 class Receiver:
-    def __init__(self, name, ip, port, folder):
+    def __init__(self, name, ip, port, folder, make=True):
         self.name = clean_text(name) or "Receiver"
-        self.folder = folder
+        self.folder, self.make = folder, make      # make: create the folder if it is missing
         self.ip, self.port = ip, port
         self.state = "connecting"   # connecting, password, checking, waiting, joined, ended
         self.reason = ""            # why it ended
@@ -599,6 +599,11 @@ class Receiver:
         threading.Thread(target=self._run, daemon=True).start()
 
     # --- called by the window ---
+    def save_to(self, folder, make):
+        """Files that start after this go to the new folder."""
+        with self.lock:
+            self.folder, self.make = folder, make
+
     def give_password(self, password):
         with self.lock:
             if self.state != "password":
@@ -738,12 +743,14 @@ class Receiver:
             if f["state"] == "stopped":
                 return
             f["state"] = "sending"
+            folder, make = self.folder, self.make
         try:
-            os.makedirs(self.folder, exist_ok=True)
-            if shutil.disk_usage(self.folder).free < f["size"] + 50 * 1024 * 1024:
+            if make:
+                os.makedirs(folder, exist_ok=True)
+            if shutil.disk_usage(folder).free < f["size"] + 50 * 1024 * 1024:
                 raise OSError("disk full")
-            path = os.path.join(self.folder, f"{secrets.token_hex(6)}.part")
-            self.part = {"f": f, "path": path, "file": open(path, "xb"), "told": 0}
+            path = os.path.join(folder, f"{secrets.token_hex(6)}.part")
+            self.part = {"f": f, "path": path, "folder": folder, "file": open(path, "xb"), "told": 0}
         except OSError:
             self._fail(f)
 
@@ -791,7 +798,7 @@ class Receiver:
             for n in range(10000):
                 name = f["name"] if n == 0 else f"{stem} ({n}){ext}"
                 try:
-                    os.rename(part["path"], os.path.join(self.folder, name))      # never replaces an existing file
+                    os.rename(part["path"], os.path.join(part["folder"], name))      # never replaces an existing file
                     break
                 except FileExistsError:
                     continue
@@ -801,7 +808,7 @@ class Receiver:
             return self._fail(f)
         self.part = None
         with self.lock:
-            f["state"], f["saved_as"] = "saved", name
+            f["state"], f["saved_as"], f["folder"] = "saved", name, part["folder"]
         self._say("saved", id=i)
 
     def _throw_away(self):

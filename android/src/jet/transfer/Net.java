@@ -42,8 +42,8 @@ final class Net {
     /** A file that can be sent. */
     interface Source { String key(); String name(); long size(); InputStream open() throws IOException; }
     /** A file being received. It only becomes visible under its real name in finish(). */
-    interface Target { OutputStream out(); String finish() throws IOException; void discard(); }
-    interface Store { boolean hasRoom(long size); Target create(String name) throws IOException; }
+    interface Target { OutputStream out(); String place(); String finish() throws IOException; void discard(); }
+    interface Store { Target create(String name, long size) throws IOException; }      // fails if there is no room
 
     static class Refused extends IOException { Refused(String why) { super(why); } }
 
@@ -239,10 +239,10 @@ final class Net {
 
     /** One file and how far it is. */
     static final class Item {
-        String id, name, savedAs, state = "asked";      // asked, queued, sending, saved, declined, stopped, failed, lost
+        String id, name, savedAs, folder = "", state = "asked";      // asked, queued, sending, saved, declined, stopped, failed, lost
         long size, done;
         boolean is(String... any) { for (String s : any) if (state.equals(s)) return true; return false; }
-        JSONObject view() { return json("id", id, "name", name, "size", size, "state", state, "done", done, "saved_as", savedAs == null ? name : savedAs); }
+        JSONObject view() { return json("id", id, "name", name, "size", size, "state", state, "done", done, "saved_as", savedAs == null ? name : savedAs, "folder", folder); }
     }
 
     // ---------- Sender ----------
@@ -738,8 +738,7 @@ final class Net {
                 f.state = "sending";
             }
             try {
-                if (!store.hasRoom(f.size)) throw new IOException("storage full");
-                part = store.create(f.name);
+                part = store.create(f.name, f.size);
                 partOf = f;
                 told = 0;
             } catch (IOException | RuntimeException e) { fail(f); }
@@ -766,8 +765,8 @@ final class Net {
             if (f.done != f.size) throw new Refused("file is not complete");
             String as;
             try { part.out().close(); as = part.finish(); } catch (IOException | RuntimeException e) { fail(f); return; }
+            synchronized (this) { f.state = "saved"; f.savedAs = as; f.folder = part.place(); }
             part = null;
-            synchronized (this) { f.state = "saved"; f.savedAs = as; }
             say("saved", "id", id);
         }
         private void throwAway() {

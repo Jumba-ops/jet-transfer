@@ -44,6 +44,14 @@ function field(key, props) {
     oninput: e => { typed[key] = e.target.value; } });
 }
 
+// Where received files go
+function folderBox() {
+  const f = state.folder;
+  return el('div', { class: 'item stack' }, el('div', {}, el('div', { class: 'name' }, 'Save files to'), p(f.name)),
+    (f.gone || f.problem) && el('p', { class: 'error', role: 'alert' }, f.gone ? "This folder isn't there any more. Choose a folder before you accept files." : f.problem),
+    row(button(f.gone ? 'Choose a folder' : 'Change', () => call('pick_folder'), 'small grow', 'folder'), f.chosen && button('Use Downloads', () => call('default_folder'), 'small grow')));
+}
+
 // ---------- Screens ----------
 function homeScreen() {
   const start = to => async () => { await api.save(typed.name ?? set.name, passwordOn); set = await api.settings(); if (to === 'receive') await api.look(); go(to); };
@@ -99,7 +107,7 @@ function receiveScreen() {
     ...state.found.map(s => button(s.name + (s.password ? ' (password)' : ''), () => call('join', s.id), 'main', s.id)),
     el('div', { class: 'stack' }, el('label', { htmlFor: 'f-address' }, "Not in the list? Type the sender's address"),
       row(field('address', { maxLength: 30, onkeydown: e => { if (e.key === 'Enter') byAddress(); } }), button('Join', byAddress))),
-    error && el('p', { class: 'error', role: 'alert' }, error), button('Back', home)];
+    error && el('p', { class: 'error', role: 'alert' }, error), folderBox(), button('Back', home)];
 }
 const RECEIVER_SAYS = { queued: 'Next in line', saved: 'Saved', declined: 'Declined', stopped: 'Stopped', failed: "Couldn't be received. Check free space, or ask the sender to try again.", lost: 'Connection lost' };
 function joinedScreen() {
@@ -115,17 +123,18 @@ function joinedScreen() {
   else {
     out.push(el('h1', {}, r.state === 'ended' ? 'Not connected' : r.files.some(f => f.state === 'asked') ? r.sender + ' wants to send you' : 'Connected to ' + r.sender));
     if (r.state === 'ended') out.push(p(WHY[r.reason] || 'You left.'));
+    if (r.state === 'joined') out.push(folderBox());
     const asked = r.files.filter(f => f.state === 'asked');
     if (asked.length > 1) out.push(button(`Accept all ${asked.length} files`, () => call('answer', asked.map(f => f.id), true), 'main', 'all'));
     if (r.files.length) out.push(el('div', {}, ...r.files.map(f => el('div', { class: 'line stack' },
       el('div', {}, el('div', { class: 'name' }, f.name), p(kind(f.name) + ', ' + size(f.size)),
         f.state === 'asked' && RISKY.includes(ending(f.name)) && p('This type can run code. Accept it only if you trust the sender.', 'risk'),
-        f.state !== 'asked' && el('p', { class: 'sub', id: 'say' + f.id }, f.state === 'sending' ? '' : f.state === 'saved' && f.saved_as !== f.name ? 'Saved as ' + f.saved_as : RECEIVER_SAYS[f.state]),
+        f.state !== 'asked' && el('p', { class: 'sub', id: 'say' + f.id }, f.state === 'sending' ? '' : RECEIVER_SAYS[f.state] + (f.state === 'saved' ? (f.saved_as !== f.name ? ' as ' + f.saved_as : '') + (f.folder !== state.folder.name ? ' in ' + f.folder : '') : '')),
         f.state === 'sending' && el('progress', { id: 'bar' + f.id, max: 100, value: 0, 'aria-label': 'Progress' })),
       f.state === 'asked' ? row(button('Accept', () => call('answer', [f.id], true), 'main small grow', 'yes' + f.id), button('Decline', () => call('answer', [f.id], false), 'small grow', 'no' + f.id))
         : OPEN.includes(f.state) && button('Stop', () => call('cancel', f.id), 'small', 'stop' + f.id)))));
     else if (r.state === 'joined') out.push(p('No files yet.'));
-    if (r.files.some(f => f.state === 'saved')) out.push(button('Open folder', () => call('open_folder')), p('Saved in ' + set.folder));
+    if (r.files.some(f => f.state === 'saved')) out.push(button('Open folder', () => call('open_folder')));
   }
   out.push(button(r.state === 'ended' ? 'Back to the list' : 'Leave', async () => {
     if (r.files.some(f => f.state === 'sending') && r.state === 'joined' && !confirm('A file is still on its way. Stop it?')) return;

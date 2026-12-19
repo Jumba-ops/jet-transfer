@@ -1,5 +1,5 @@
 """Run: .venv\\Scripts\\python -m unittest -v test_net   (uses made-up files in a temporary folder)"""
-import hashlib, os, socket, tempfile, threading, time, unittest
+import hashlib, os, socket, tempfile, threading, time, unittest, unittest.mock
 import net
 
 def until(check, seconds=15):
@@ -73,6 +73,13 @@ class Transfers(Base):
         self.join(s, r); r.answer(r.order[0], True); until(lambda: self.states(r) == ["saved"])
         self.assertEqual(open(os.path.join(r.folder, "a.txt")).read(), "old"); self.assertEqual(open(os.path.join(r.folder, "a (1).txt")).read(), "new")
         s.add([self.file("b.txt", b"b")]); until(lambda: len(r.order) == 2); r.answer(r.order[1], True); until(lambda: self.states(r) == ["saved"] * 2)
+    def test_chosen_folder(self):
+        s = self.sender([self.file(n, b"x") for n in ("a.txt", "b.txt", "c.txt")]); r = self.receiver(s); one, two = (os.path.join(self.d, n) for n in ("one", "two"))
+        self.join(s, r); r.save_to(one, False); r.answer(r.order[0], True); until(lambda: self.states(r)[0] == "failed"); self.assertFalse(os.path.exists(one))      # missing: not created again
+        os.makedirs(two); r.save_to(two, False); r.answer(r.order[1], True); until(lambda: self.states(r)[1] == "saved"); self.assertEqual(os.listdir(two), ["b.txt"])
+        with unittest.mock.patch("shutil.disk_usage", return_value=unittest.mock.Mock(free=1000)):
+            r.answer(r.order[2], True); until(lambda: self.states(r)[2] == "failed")
+        self.assertEqual(os.listdir(two), ["b.txt"]); self.assertEqual(r.files[r.order[1]]["folder"], two)
     def test_cancel_then_next_file(self):
         s = self.sender([self.file("a.bin", os.urandom(150_000_000)), self.file("b.txt", b"b")]); r = self.receiver(s); self.join(s, r)
         for i in r.order: r.answer(i, True)

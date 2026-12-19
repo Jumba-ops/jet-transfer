@@ -6,9 +6,8 @@ public class Cli {
         public String key() { return path; } public String name() { return f.getName(); } public long size() { return f.length(); }
         public InputStream open() throws IOException { return new FileInputStream(f); } }; }
     static Net.Store folder(String dir) { new File(dir).mkdirs(); return new Net.Store() {
-        public boolean hasRoom(long n) { return new File(dir).getUsableSpace() > n + 50_000_000; }
-        public Net.Target create(String name) throws IOException { File p = new File(dir, UUID.randomUUID() + ".part"); OutputStream o = new FileOutputStream(p); return new Net.Target() {
-            public OutputStream out() { return o; } public void discard() { p.delete(); }
+        public Net.Target create(String name, long size) throws IOException { if (new File(dir).getUsableSpace() < size + 50_000_000) throw new IOException("full"); File p = new File(dir, UUID.randomUUID() + ".part"); OutputStream o = new FileOutputStream(p); return new Net.Target() {
+            public OutputStream out() { return o; } public String place() { return dir; } public void discard() { p.delete(); }
             public String finish() { String n = name; for (int i = 1; new File(dir, n).exists(); i++) n = i + " " + name; p.renameTo(new File(dir, n)); return n; } }; } }; }
     static String pw(String s) { return s.equals("-") ? null : s.replace('_', ' '); }
     // send port name password seconds files...   |   recv ip port name passwords(comma) dir yes|no|cancel

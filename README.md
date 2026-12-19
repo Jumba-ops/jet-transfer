@@ -48,7 +48,16 @@ Several people can receive at the same time. Each one gets a jet.
 4. Wait until the sender allows you.
 5. Check the name, type and size of each file, then tap **Accept** or **Decline**.
 
-Files are saved in **Downloads / Jet Transfer**.
+### Choose where files are saved
+
+Files go to **Downloads / Jet Transfer** until you choose another folder.
+
+1. Tap **Receive files**.
+2. Under **Save files to**, tap **Change** and pick a folder.
+
+The app remembers your choice. You can also change it just before you accept a file. **Use Downloads** goes back to the normal folder.
+
+On Android you can't pick the main Downloads folder itself or the top level of the storage. Pick or create a folder inside them.
 
 ## Safety
 
@@ -68,6 +77,7 @@ Files are saved in **Downloads / Jet Transfer**.
 | Still not there | Type the address shown at the bottom of the sender's screen. |
 | "Couldn't reach that device" | Allow Jet Transfer in Windows Firewall on the sender's laptop. |
 | It never works on this Wi-Fi | Guest, school and hotel Wi-Fi often keeps devices apart. Use a phone hotspot. |
+| "This folder isn't there any more" | The folder was deleted, or its SD card or USB drive was removed. Choose another one. |
 | The jets are jerky | Tap **Quality** in the picture until it runs smoothly. |
 
 ## Start it with Python
