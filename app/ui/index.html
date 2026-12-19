@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jet Transfer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; overflow: hidden; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: #1b2733; background: #16202b; }
+  #side { width: 372px; flex: none; background: #fff; display: flex; flex-direction: column; overflow-y: auto; padding: 20px; gap: 14px; }
+  #view { flex: 1; position: relative; min-width: 0; }
+  #scene { position: absolute; inset: 0; overflow: hidden; }
+  #scene canvas { display: block; }
+  [hidden] { display: none !important; }
+  h1 { font-size: 21px; line-height: 1.25; margin: 0; }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .sub { color: #566472; font-size: 14px; }
+  .error { color: #a12a1c; font-size: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .grow { flex: 1; min-width: 0; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .item { border: 1px solid #d5dce3; border-radius: 10px; padding: 12px; }
+  .line { padding: 8px 0; border-top: 1px solid #e6eaee; }
+  .line:first-child { border-top: 0; }
+  .number { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .risk { color: #8a4b00; font-size: 14px; }
+  label { font-weight: 600; font-size: 14px; }
+  input[type=text], input[type=password] { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid #8794a1; border-radius: 8px; font: inherit; color: inherit; background: #fff; }
+  button { min-height: 42px; padding: 0 16px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; background: #e8ecf0; color: #1b2733; }
+  button.main { background: #16324f; color: #fff; }
+  button.big { min-height: 64px; font-size: 17px; text-align: left; }
+  button.small { min-height: 34px; padding: 0 12px; font-size: 14px; }
+  button.text { background: none; padding: 0; min-height: 34px; text-align: left; text-decoration: underline; }
+  button:hover { filter: brightness(0.95); }
+  button.main:hover { filter: brightness(1.25); }
+  :focus-visible { outline: 3px solid #d9822b; outline-offset: 2px; }
+  .switch { display: flex; align-items: center; gap: 10px; min-height: 42px; cursor: pointer; }
+  .switch input { appearance: none; width: 44px; height: 24px; border-radius: 12px; background: #8794a1; position: relative; margin: 0; cursor: pointer; flex: none; }
+  .switch input::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: left 0.15s; }
+  .switch input:checked { background: #16324f; }
+  .switch input:checked::after { left: 23px; }
+  progress { width: 100%; height: 6px; display: block; margin-top: 6px; border: 0; border-radius: 3px; overflow: hidden; background: #e6eaee; }
+  progress::-webkit-progress-bar { background: #e6eaee; }
+  progress::-webkit-progress-value { background: #1f5fa8; }
+  #quality { position: absolute; left: 16px; bottom: 16px; min-height: 34px; padding: 0 12px; font-size: 13px; background: #fff; }
+  /* Phones: jets on top, buttons below */
+  @media (max-width: 700px) {
+    body { flex-direction: column-reverse; }
+    #side { width: 100%; flex: 1 1 0; min-height: 0; padding: 16px; }
+    #view { flex: 0 0 38vh; }
+    #quality { left: 10px; bottom: 10px; }
+    button.small { min-height: 42px; }
+    input[type=text], input[type=password] { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<main id="side" aria-live="polite"></main>
+<div id="view">
+  <div id="scene" role="img" aria-label="Fighter jets that show how far each file is"></div>
+  <button id="quality" title="Auto lowers the quality by itself if the animation gets slow">Quality: Auto</button>
+</div>
+<script src="three.min.js"></script>
+<script src="scene.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# Only the app itself is shared; everything else stays here
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/docs/
+!/app/
+!/android/
+.env*
+.venv/
+__pycache__/
+/app/build/
+/app/dist/
+/android/out/
+*.apk
+*.exe
+*.keystore
+*.jks

@@ -1,0 +1,3 @@
+-keep class jet.transfer.Cli { public static void main(java.lang.String[]); }
+-dontobfuscate
+-dontwarn **
